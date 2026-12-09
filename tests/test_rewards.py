@@ -5,6 +5,7 @@ import json
 from monarch_mcp_server.tools.accounts import get_accounts, update_account_notes
 from monarch_mcp_server.tools.rewards import (
     bucket_for,
+    classify_currency,
     find_card_optimization_opportunities,
     get_card_rewards_profiles,
     parse_terms,
@@ -55,6 +56,33 @@ class TestParsing:
         assert return_pct(t, "dining", True) == 0.5
         assert return_pct(parse_terms(WS), "other", True) == 0
         assert return_pct(t, "unknown_bucket", False) == 2
+
+
+class TestCurrency:
+    def test_country_codes_and_places(self):
+        assert classify_currency("SUPER COMTAL BARCELONA ESP") == "foreign"
+        assert classify_currency("SUNSEABAR SANT ADRIA DEESP") == "foreign"
+        assert classify_currency("AplPay SEPHORA COSMEMADRID ES", "USD") == "foreign"
+        assert classify_currency("TVL INSURANCE JERSEY CITY NJ", "USD") == "home"
+        assert classify_currency("TVL INSURANCE JERSEY CITY NJ", "CAD") == "foreign"
+        assert classify_currency("GOODSTONEY MEADOWS MINI THNI AB") == "home"
+        assert classify_currency("APPLE.COM/BILL TORONTO") == "home"
+        assert classify_currency("UBER TRIP HTTPS://HELP.UBER.COCA", "USD") == "foreign"
+        assert classify_currency("CAFE PZ CATALUNA BARCELONA (Apple Pay)") == "foreign"
+        assert classify_currency("Mercadona C.C. Arenas - Purchase") == "foreign"
+        assert classify_currency("Sp Outlet Pc Online - Purchase") is None
+
+    async def test_unknown_uses_card_prior_and_merchant_votes(self, mock_monarch_client):
+        _cards(mock_monarch_client, {"ws": WS, "bv": BONVOY})
+        mock_monarch_client.get_transactions.return_value = {"allTransactions": {"results": [
+            _txn("ws", 900, "Groceries", "Mercadona", "Mercadona Arenas - Purchase"),
+            _txn("ws", 100, "Shopping", "Zara", "Zara - Purchase"),
+            _txn("bv", 100, "Shopping", "Zara", "ZARA BARCELONA"),
+        ]}}
+        result = json.loads(await find_card_optimization_opportunities("2026-11-01", "2026-11-30"))
+        # Zara on WS is learned foreign from the Bonvoy purchase: all 1100 foreign.
+        assert result["foreign_share_of_spend"] == 1.0
+        assert result["currency_mix"]["WS"]["unknown"] == 0
 
 
 class TestNotesTools:
@@ -108,7 +136,7 @@ class TestOptimizer:
             _txn("ws", 500, "Credit Card Payment"),
         ]}}
         result = json.loads(await find_card_optimization_opportunities(
-            "2026-11-01", "2026-11-30", foreign_share=0, min_purchase=250))
+            "2026-11-01", "2026-11-30", min_purchase=250))
         assert result["summary"]["spend"] == 1100
         assert result["summary"]["missed"] == 30.0
         top = result["large_purchases"][0]
