@@ -215,3 +215,14 @@ class TestCardProfileSchema:
         mock_monarch_client.gql_call.side_effect = [{"accounts": [{"id": "1", "notes": ""}]}]
         out = json.loads(await set_card_profile("1", {"earn": {"other": -1}}))
         assert out["success"] is False and mock_monarch_client.gql_call.call_count == 1
+
+
+def test_amex_falls_back_where_refused():
+    from monarch_mcp_server.tools.rewards import expected_pct
+    cards = {
+        "amex": {"terms": {"earn": {"other": 4}, "acceptance": {"north_america": 1, "elsewhere": 0.25}}},
+        "visa": {"terms": {"earn": {"other": 1}}},
+    }
+    assert expected_pct(cards, "amex", "other", 1.0, 0.0) == 4
+    assert expected_pct(cards, "amex", "other", 1.0, 1.0) == 0.25 * 4 + 0.75 * 1
+    assert expected_pct(cards, "visa", "other", 1.0, 1.0) == 1

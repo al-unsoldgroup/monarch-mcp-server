@@ -184,6 +184,29 @@ def return_pct(terms: Dict[str, Any], bucket: str, foreign: bool) -> float:
     return value - cost
 
 
+def acceptance(terms: Dict[str, Any], p_elsewhere: float) -> float:
+    """Chance the card is taken, given the share of purchase outside North America."""
+    acc = terms.get("acceptance") or {}
+    return (1 - p_elsewhere) * float(acc.get("north_america", 1.0)) + p_elsewhere * float(
+        acc.get("elsewhere", 1.0))
+
+
+def expected_pct(cards: Dict[str, Dict[str, Any]], card_id: str, bucket: str,
+                 p_foreign: float, p_elsewhere: float) -> float:
+    """Return of reaching for this card first, falling back where it is refused."""
+    terms = cards[card_id]["terms"]
+    acc = acceptance(terms, p_elsewhere)
+    own = blended_pct(terms, bucket, p_foreign)
+    if acc >= 1:
+        return own
+    fallback = max(
+        (blended_pct(c["terms"], bucket, p_foreign) for c in cards.values()
+         if acceptance(c["terms"], p_elsewhere) >= 1),
+        default=0.0,
+    )
+    return acc * own + (1 - acc) * fallback
+
+
 def blended_pct(terms, bucket, p_foreign: float) -> float:
     return p_foreign * return_pct(terms, bucket, True) + (1 - p_foreign) * return_pct(
         terms, bucket, False
@@ -408,8 +431,10 @@ async def find_card_optimization_opportunities(
             bucket = bucket_for(category, p["merchant"], p["statement"])
             pf = {"foreign": 1.0, "home": 0.0}.get(p["cls"], prior[acc_id])
             actual = blended_pct(scored[acc_id]["terms"], bucket, pf)
+            pe = {"home": 0.0, "foreign": 1.0}.get(
+                classify_currency(p["statement"], "CAD"), prior[acc_id])
             best_id, best = max(
-                ((cid, blended_pct(c["terms"], bucket, pf)) for cid, c in scored.items()),
+                ((cid, expected_pct(scored, cid, bucket, pf, pe)) for cid in scored),
                 key=lambda x: x[1],
             )
             earned, optimal = amount * actual / 100, amount * best / 100

@@ -57,6 +57,15 @@ CARD_PROFILE_SCHEMA: Dict[str, Any] = {
             "propertyNames": {"enum": list(BUCKETS)},
             "additionalProperties": {"type": "number", "minimum": 0},
         },
+        "acceptance": {
+            "type": "object",
+            "description": "Share of merchants that take this card (Amex is patchy in Europe). "
+                           "Where it is refused, spend falls to the best fully accepted card.",
+            "properties": {
+                "north_america": {"type": "number", "minimum": 0, "maximum": 1},
+                "elsewhere": {"type": "number", "minimum": 0, "maximum": 1},
+            },
+        },
         "earn_caps": {
             "type": "array",
             "items": {
