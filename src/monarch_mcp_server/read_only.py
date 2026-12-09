@@ -72,6 +72,7 @@ MUTATING_TOOLS: FrozenSet[str] = frozenset(
         "monarch_logout",
         # Accounts
         "update_account",
+        "update_account_notes",
         # Side effecting: posts a refresh request to the institutions.
         "refresh_accounts",
     }

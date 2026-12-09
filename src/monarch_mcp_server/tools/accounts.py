@@ -6,6 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Dict, List, Optional
 
+from gql import gql
 from pydantic import RootModel, ValidationError
 
 from monarch_mcp_server.app import mcp
@@ -18,6 +19,33 @@ from monarch_mcp_server.helpers import (
 )
 
 logger = logging.getLogger(__name__)
+
+# The library's GetAccounts fragment does not select ``notes``, so it is read
+# with its own small query and merged in.
+ACCOUNT_NOTES_QUERY = gql("query Web_GetAccountNotes { accounts { id notes } }")
+
+UPDATE_ACCOUNT_NOTES_MUTATION = gql(
+    """
+mutation Common_UpdateAccountNotes($input: UpdateAccountMutationInput!) {
+  updateAccount(input: $input) {
+    account { id displayName notes }
+    errors { message code fieldErrors { field messages } }
+  }
+}
+"""
+)
+
+
+async def fetch_account_notes(client) -> Dict[str, Optional[str]]:
+    """Map account id to its notes. Returns {} if the query fails."""
+    try:
+        result = await client.gql_call(
+            operation="Web_GetAccountNotes", graphql_query=ACCOUNT_NOTES_QUERY
+        )
+    except Exception as exc:  # notes are additive; never break a listing
+        logger.warning(f"Could not read account notes: {exc}")
+        return {}
+    return {str(a.get("id")): a.get("notes") for a in (result or {}).get("accounts", [])}
 
 
 class BalanceCorrections(RootModel[Dict[date, Decimal]]):
@@ -75,6 +103,7 @@ async def get_accounts() -> str:
     try:
         client = await get_monarch_client()
         accounts = await client.get_accounts()
+        notes = await fetch_account_notes(client)
 
         account_list = []
         for account in accounts.get("accounts", []):
@@ -94,6 +123,7 @@ async def get_accounts() -> str:
                 "is_manual": account.get("isManual", False),
                 "last_updated_at": account.get("displayLastUpdatedAt"),
                 "sync": _sync_status(account),
+                "notes": notes.get(str(account.get("id"))),
             }
             account_list.append(account_info)
 
@@ -230,6 +260,47 @@ async def update_account(
         )
     except Exception as e:
         return json_error("update_account", e)
+
+
+@mcp.tool()
+async def update_account_notes(
+    account_id: str, notes: str, dry_run: bool = False
+) -> str:
+    """Replace an account's notes.
+
+    Notes hold durable facts about an account: a mortgage's rate formula, a
+    card's earn rates, loyalty numbers. A ``TERMS: {json}`` line on a credit
+    card feeds ``get_card_rewards_profiles`` and
+    ``find_card_optimization_opportunities``.
+
+    Args:
+        account_id: The account to update (see get_accounts).
+        notes: The full new notes text. This replaces, not appends.
+        dry_run: If True, return current and proposed notes without writing.
+    """
+    try:
+        client = await get_monarch_client()
+        if dry_run:
+            current = (await fetch_account_notes(client)).get(str(account_id))
+            return json_success(
+                {"dry_run": True, "account_id": account_id,
+                 "current": current, "proposed": notes}
+            )
+        result = await client.gql_call(
+            operation="Common_UpdateAccountNotes",
+            graphql_query=UPDATE_ACCOUNT_NOTES_MUTATION,
+            variables={"input": {"id": account_id, "notes": notes}},
+        )
+        errors = payload_errors(result, "updateAccount")
+        if errors:
+            return json_rejected("update_account_notes", errors)
+        account = ((result or {}).get("updateAccount") or {}).get("account") or {}
+        return json_success(
+            {"updated": True, "account_id": account_id,
+             "name": account.get("displayName"), "notes": account.get("notes")}
+        )
+    except Exception as e:
+        return json_error("update_account_notes", e)
 
 
 @mcp.tool()

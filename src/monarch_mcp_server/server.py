@@ -29,6 +29,7 @@ from monarch_mcp_server.tools.accounts import (  # noqa: F401
     get_account_balance_history,
     upload_account_balance_history,
     update_account,
+    update_account_notes,
 )
 from monarch_mcp_server.tools.transactions import (  # noqa: F401
     get_transactions,
@@ -102,3 +103,7 @@ from monarch_mcp_server.tools.merchants import (  # noqa: F401
 
 if __name__ == "__main__":
     main()
+from monarch_mcp_server.tools.rewards import (  # noqa: F401
+    get_card_rewards_profiles,
+    find_card_optimization_opportunities,
+)
