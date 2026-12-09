@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from monarch_mcp_server.tools.accounts import get_accounts, update_account_notes
 from monarch_mcp_server.tools.rewards import (
     bucket_for,
@@ -160,3 +162,56 @@ class TestOptimizer:
         _cards(mock_monarch_client, {})
         result = json.loads(await find_card_optimization_opportunities("2026-11-01", "2026-11-30"))
         assert "error" in result
+
+
+class TestCardProfileSchema:
+    def test_full_profile_is_valid(self):
+        from monarch_mcp_server.card_schema import validate_profile
+        p = {"v": 1, "card": {"issuer": "Scotiabank", "network": "visa", "last4": "6717"},
+             "currency": "CAD", "pv": 1.0, "fx": 0, "earn": {"dining": 2, "other": 1},
+             "annual_fee": 150, "renews": "2027-01-07",
+             "program": {"name": "Scene+", "balance": 19723, "redeem_url": "https://x.example"},
+             "benefits": {"lounge": {"provider": "DragonPass", "per_year": 6, "remaining": 4}},
+             "decision": {"action": "keep"}}
+        assert validate_profile(p) == []
+
+    def test_bad_profile_lists_problems(self):
+        from monarch_mcp_server.card_schema import validate_profile
+        problems = validate_profile({"earn": {"food": 2}, "fx": "2.5",
+                                     "decision": {"action": "maybe"},
+                                     "benefits": {"lounge": {"per_year": 1.5}}})
+        text = " ".join(problems)
+        assert "earn.food" in text and "profile.fx" in text
+        assert "decision.action" in text and "lounge.per_year" in text
+        assert validate_profile({}) == ["profile.earn: required"]
+
+    def test_deep_merge_and_delete(self):
+        from monarch_mcp_server.card_schema import deep_merge
+        out = deep_merge({"a": {"b": 1, "c": 2}, "d": 1}, {"a": {"b": 5}, "d": None})
+        assert out == {"a": {"b": 5, "c": 2}}
+
+    def test_replace_terms_line_keeps_other_notes(self):
+        from monarch_mcp_server.tools.rewards import replace_terms_line, parse_terms
+        notes = 'Card notes\nTERMS: {"earn":{"other":1}}\nMore'
+        out = replace_terms_line(notes, {"earn": {"other": 2}})
+        assert out.startswith("Card notes\nMore\nTERMS:")
+        assert parse_terms(out)["earn"]["other"] == 2
+
+    @pytest.mark.asyncio
+    async def test_set_card_profile_merges_and_writes(self, mock_monarch_client):
+        from monarch_mcp_server.tools.rewards import set_card_profile
+        mock_monarch_client.gql_call.side_effect = [
+            {"accounts": [{"id": "1", "notes": 'x\nTERMS: {"earn":{"other":1},"pv":1}'}]},
+            {"updateAccount": {"account": {"id": "1"}, "errors": None}},
+        ]
+        out = json.loads(await set_card_profile("1", {"benefits": {"lounge": {"remaining": 3}}}))
+        assert out["updated"] and out["profile"]["pv"] == 1
+        written = mock_monarch_client.gql_call.call_args.kwargs["variables"]["input"]["notes"]
+        assert written.startswith("x\nTERMS:") and '"remaining":3' in written
+
+    @pytest.mark.asyncio
+    async def test_set_card_profile_rejects_invalid(self, mock_monarch_client):
+        from monarch_mcp_server.tools.rewards import set_card_profile
+        mock_monarch_client.gql_call.side_effect = [{"accounts": [{"id": "1", "notes": ""}]}]
+        out = json.loads(await set_card_profile("1", {"earn": {"other": -1}}))
+        assert out["success"] is False and mock_monarch_client.gql_call.call_count == 1

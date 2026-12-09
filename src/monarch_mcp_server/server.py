@@ -105,5 +105,7 @@ if __name__ == "__main__":
     main()
 from monarch_mcp_server.tools.rewards import (  # noqa: F401
     get_card_rewards_profiles,
+    get_card_profile_schema,
+    set_card_profile,
     find_card_optimization_opportunities,
 )

@@ -73,6 +73,7 @@ MUTATING_TOOLS: FrozenSet[str] = frozenset(
         # Accounts
         "update_account",
         "update_account_notes",
+    "set_card_profile",
         # Side effecting: posts a refresh request to the institutions.
         "refresh_accounts",
     }

@@ -5,7 +5,10 @@ starts with ``TERMS:`` followed by a JSON object. Keeping them in Monarch means
 a card added there shows up here automatically (flagged until it has terms),
 and the terms are edited where the card lives rather than in code.
 
-TERMS schema (all keys optional except ``earn``)::
+The full schema, with card metadata, points program, benefits (lounge passes,
+free nights) and a keep/kill decision, is ``card_schema.CARD_PROFILE_SCHEMA``;
+``get_card_profile_schema`` returns it and ``set_card_profile`` writes a
+validated profile. The reward maths uses only these flat keys::
 
     TERMS: {"currency": "CAD", "pv": 1.0, "fx": 2.5, "foreign_earn": 1.0, "extra_cost": 0.0,
             "earn": {"dining": 3, "grocery": 2, "travel": 3, "marriott": 5,
@@ -30,11 +33,20 @@ from typing import Any, Dict, List, Optional
 from monarch_mcp_server.app import mcp
 from monarch_mcp_server.client import get_monarch_client
 from monarch_mcp_server.helpers import json_error, json_success
-from monarch_mcp_server.tools.accounts import fetch_account_notes
+from monarch_mcp_server.card_schema import (
+    CARD_PROFILE_SCHEMA,
+    deep_merge,
+    validate_profile,
+)
+from monarch_mcp_server.helpers import json_rejected, payload_errors
+from monarch_mcp_server.tools.accounts import (
+    UPDATE_ACCOUNT_NOTES_MUTATION,
+    fetch_account_notes,
+)
 
 logger = logging.getLogger(__name__)
 
-BUCKETS = ("dining", "grocery", "travel", "marriott", "gas", "entertainment", "other")
+from monarch_mcp_server.card_schema import BUCKETS  # noqa: E402  (re-export)
 
 CATEGORY_BUCKETS = {
     "restaurants & bars": "dining",
@@ -198,6 +210,7 @@ async def load_card_profiles(client) -> List[Dict[str, Any]]:
                 "balance": acc.get("currentBalance"),
                 "terms": terms,
                 "missing_terms": terms is None,
+                "problems": validate_profile(terms) if terms else [],
             }
         )
     return profiles
@@ -224,6 +237,72 @@ async def get_card_rewards_profiles() -> str:
         )
     except Exception as e:
         return json_error("get_card_rewards_profiles", e)
+
+
+def replace_terms_line(notes: Optional[str], profile: Dict[str, Any]) -> str:
+    """Put ``profile`` on the notes' TERMS line, keeping every other line."""
+    line = "TERMS: " + json.dumps(profile, separators=(",", ":"), ensure_ascii=False)
+    body = re.sub(r"^[ \t]*TERMS:[^\n]*(\n|$)", "", notes or "", flags=re.M).rstrip()
+    return f"{body}\n{line}" if body else line
+
+
+@mcp.tool()
+async def get_card_profile_schema() -> str:
+    """Return the JSON Schema for a card profile (the notes' TERMS line).
+
+    Use it to render or edit card metadata, earn rates, point value, fees,
+    renewal, points program (member number, balance, redeem link), benefits
+    (lounge passes, free nights, status) and the keep/kill decision.
+    """
+    return json_success({"schema": CARD_PROFILE_SCHEMA, "notes_line_prefix": "TERMS: "})
+
+
+@mcp.tool()
+async def set_card_profile(
+    account_id: str,
+    profile: Dict[str, Any],
+    merge: bool = True,
+    dry_run: bool = False,
+) -> str:
+    """Attach or update a card profile on a Monarch credit card account.
+
+    Validates against ``get_card_profile_schema`` and writes the profile to
+    the account notes' ``TERMS:`` line, leaving the rest of the notes alone.
+
+    Args:
+        account_id: Credit card account (see get_card_rewards_profiles).
+        profile: Profile fields. With ``merge`` they are deep-merged into the
+            existing profile (a null value deletes a key), e.g.
+            ``{"benefits": {"lounge": {"remaining": 2}}}``.
+        merge: False replaces the whole profile.
+        dry_run: Return the validated result without writing.
+    """
+    try:
+        if not isinstance(profile, dict):
+            return json_rejected("set_card_profile", {"problems": ["profile must be an object"]})
+        client = await get_monarch_client()
+        notes = (await fetch_account_notes(client)).get(str(account_id))
+        current = parse_terms(notes) or {}
+        new = deep_merge(current, profile) if merge else dict(profile)
+        new.setdefault("v", 1)
+        problems = validate_profile(new)
+        if problems:
+            return json_rejected("set_card_profile", {"problems": problems})
+        new_notes = replace_terms_line(notes, new)
+        if dry_run:
+            return json_success({"dry_run": True, "account_id": account_id,
+                                 "profile": new, "notes": new_notes})
+        result = await client.gql_call(
+            operation="Common_UpdateAccountNotes",
+            graphql_query=UPDATE_ACCOUNT_NOTES_MUTATION,
+            variables={"input": {"id": account_id, "notes": new_notes}},
+        )
+        errors = payload_errors(result, "updateAccount")
+        if errors:
+            return json_rejected("set_card_profile", errors)
+        return json_success({"updated": True, "account_id": account_id, "profile": new})
+    except Exception as e:
+        return json_error("set_card_profile", e)
 
 
 @mcp.tool()
