@@ -314,11 +314,14 @@ live tool registry and the functions' signatures, so it does not drift.
 | `debug_session_loading` | Diagnose session loading problems | None |
 | `delete_transaction` | Delete a transaction from Monarch Money | `transaction_id` |
 | `delete_transaction_rule` | Delete a transaction rule | `rule_id` |
+| `find_card_optimization_opportunities` | Find spend that would have earned more on another card, by category and by large purchase | `start_date`, `end_date`, `foreign_share`?, `min_purchase`?, `top`? |
 | `get_account_balance_history` | Get historical balance data for a specific account | `account_id` |
 | `get_account_holdings` | Get investment holdings for a specific account | `account_id` |
 | `get_account_sync_health` | Report the health of each linked institution connection | `stale_after_days`? |
 | `get_accounts` | Get all financial accounts from Monarch Money | None |
 | `get_budgets` | Get budget information from Monarch Money | `start_date`?, `end_date`? |
+| `get_card_profile_schema` | JSON Schema for a card profile: metadata, earn, fees, renewal, points program, lounge passes, free nights, keep/kill | None |
+| `get_card_rewards_profiles` | List active credit cards with reward TERMS parsed from their notes; flags cards missing terms | None |
 | `get_cashflow` | Get cashflow analysis from Monarch Money | `start_date`?, `end_date`? |
 | `get_cashflow_by_month` | Get spending trends over time, broken down by category and month | `start_date`, `end_date` |
 | `get_category_details` | Get a single category's details including budget amounts for a month | `category_id`, `month`? |
@@ -353,6 +356,8 @@ live tool registry and the functions' signatures, so it does not drift.
 | `set_transaction_tags` | Set tags on a transaction | `transaction_id`, `tag_ids` |
 | `setup_authentication` | Get setup instructions | None |
 | `split_transaction` | Split a transaction into multiple parts with different categories/merchants | `transaction_id`, `splits` |
+| `set_card_profile` | Validate and attach a card profile to a credit card account's notes (deep-merge by default) | `account_id`, `profile`, `merge`?, `dry_run`? |
+| `update_account_notes` | Replace an account's notes (card TERMS, mortgage facts, loyalty numbers) | `account_id`, `notes`, `dry_run`? |
 | `update_account` | Update an account's name, balance, type or visibility settings | `account_id`, `name`?, `balance`?, `account_type`?, `account_sub_type`?, `include_in_net_worth`?, `hide_from_summary_list`?, `hide_transactions_from_reports`?, `dry_run`? |
 | `update_category` | Update an existing category's settings | `category_id`, `name`?, `icon`?, `group_id`?, `category_type`?, `exclude_from_budget`?, `budget_variability`?, `rollover_enabled`?, `rollover_start_month`?, `rollover_starting_balance`?, `rollover_frequency`?, `rollover_target_amount`?, `rollover_type`?, `confirm_rollover_reset`?, `dry_run`? |
 | `update_merchant` | Update a merchant's name and/or recurring transaction stream settings | `merchant_id`, `name`?, `is_recurring`?, `frequency`?, `base_date`?, `amount`?, `is_active`? |
@@ -572,7 +577,7 @@ authenticate with `login_setup.py` before enabling it.
 
 These tools mutate your Monarch data. The list is every registered tool that writes, checked against the source rather than maintained by hand:
 
-**Accounts**: `update_account`
+**Accounts**: `update_account`, `update_account_notes`, `set_card_profile`
 
 **Transactions**: `create_transaction`, `update_transaction`, `delete_transaction`, `categorize_transaction`, `update_transaction_notes`, `mark_transaction_reviewed`, `bulk_categorize_transactions`, `split_transaction`, `upload_account_balance_history`
 
